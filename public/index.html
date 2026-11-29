@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Inside: walk inside your running code</title>
+  <meta name="description" content="Run a program and walk through it in 3D: every function call is a room, values fly down the corridors, and you rewind time with a sweep of your hand.">
+  <meta name="theme-color" content="#04060a">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <a class="brand" href="./" aria-label="Inside"><svg viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><path d="M5 22 16 6l11 16" fill="none" stroke="#3cffb4" stroke-width="2.4" stroke-linejoin="round"/><rect x="11" y="18" width="10" height="8" rx="1.5" fill="none" stroke="#e6edf6" stroke-width="2"/></svg><b>Inside</b><span>walk inside your running code</span></a>
+    <label class="pick"><span class="sr">Example</span><select id="sample"></select></label>
+    <button class="btn run" id="run" type="button" title="Run (Ctrl+Enter)">▶ Run</button>
+    <div class="grow"></div>
+    <button class="btn ghost" id="share" type="button" title="Copy a link to this program">Share</button>
+    <button class="btn hand" id="hand" type="button" aria-pressed="false">✋ Use your hand</button>
+    <button class="btn ghost icon" id="help" type="button" aria-label="How it works">?</button>
+  </header>
+
+  <main class="layout">
+    <section class="code" aria-label="Program">
+      <p class="blurb" id="blurb"></p>
+      <div class="editor">
+        <ol class="gutter" id="gutter" aria-hidden="true"></ol>
+        <div class="hl" id="hl" aria-hidden="true"></div>
+        <textarea id="src" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="JavaScript program"></textarea>
+      </div>
+      <p class="outcome" id="outcome" aria-live="polite"></p>
+    </section>
+
+    <section class="stage" aria-label="3D view of the run">
+      <canvas id="view"></canvas>
+      <nav class="crumbs" id="crumbs" aria-label="Call stack at this moment"></nav>
+      <aside class="inspector" id="inspector" hidden aria-live="polite"></aside>
+      <div class="legend" aria-hidden="true"><span class="sw cool"></span>fast<span class="sw hot"></span>slow<span class="sw err"></span>error<span class="dim">· click a room to grab it · drag to look around</span></div>
+      <div class="cursor" id="cursor" hidden></div>
+      <div class="cam" id="cam" hidden><video id="video" playsinline muted></video><span id="handState">Show your hand</span></div>
+      <div class="empty" id="empty"><p>Pick an example, or paste your own JavaScript, then press <b>Run</b>.</p></div>
+    </section>
+  </main>
+
+  <footer class="timeline">
+    <div class="controls">
+      <button class="btn ghost icon" id="start" type="button" aria-label="Back to the start">⏮</button>
+      <button class="btn ghost icon" id="back" type="button" aria-label="One step back">◀</button>
+      <button class="btn play" id="play" type="button" aria-label="Play">▶</button>
+      <button class="btn ghost icon" id="fwd" type="button" aria-label="One step forward">▶|</button>
+    </div>
+    <div class="scrub">
+      <canvas id="marks" aria-hidden="true"></canvas>
+      <input type="range" id="t" min="0" max="0" value="0" step="1" aria-label="Moment in the run">
+      <p class="step" id="step" aria-live="off"></p>
+    </div>
+    <div class="controls">
+      <label class="pick small"><span class="sr">Speed</span><select id="speed"><option value="0.35">Slow</option><option value="1" selected>Normal</option><option value="3">Fast</option><option value="10">Very fast</option></select></label>
+      <button class="btn ghost" id="toError" type="button" hidden>Jump to error</button>
+      <button class="btn ghost" id="follow" type="button" aria-pressed="true">Follow</button>
+    </div>
+  </footer>
+
+  <dialog id="about">
+    <h2>Walk inside your running code</h2>
+    <p>Inside runs your program in a sealed-off part of the browser and records everything it does. Then it turns that run into a place:</p>
+    <ul>
+      <li><b>Every function call is a room.</b> Corridors lead from each call to the calls it makes, going deeper the further you go.</li>
+      <li><b>Values fly down the corridors:</b> blue going in (arguments), green coming back (return values), red when something breaks.</li>
+      <li><b>Heat shows time:</b> slow calls glow orange and red, and are taller.</li>
+      <li><b>Time is yours.</b> Play, pause, rewind, or drag the timeline to any moment.</li>
+    </ul>
+    <h3>With your hand</h3>
+    <ul>
+      <li><b>Point</b> to move the cursor.</li>
+      <li><b>Pinch</b> a room to grab it and see what's inside.</li>
+      <li><b>Open hand, move it left or right</b> to rewind or fast-forward time.</li>
+      <li><b>Make a fist</b> to play or pause.</li>
+    </ul>
+    <p class="fine">Hand tracking runs on your computer with Google's MediaPipe. The camera picture never leaves your device, and your code is never sent anywhere.</p>
+    <h3>Keys</h3>
+    <p class="fine"><kbd>Space</kbd> play/pause · <kbd>←</kbd> <kbd>→</kbd> step · <kbd>Shift</kbd>+arrows jump · <kbd>E</kbd> jump to error · <kbd>F</kbd> follow · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> run</p>
+    <form method="dialog"><button class="btn run">Got it</button></form>
+  </dialog>
+</body>
+</html>
