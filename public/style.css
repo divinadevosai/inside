@@ -41,6 +41,15 @@ button, select { font: inherit; color: inherit; }
 .hl { position: absolute; left: 44px; right: 0; height: var(--lh); background: color-mix(in srgb, var(--acc) 11%, transparent); border-left: 2px solid var(--acc); pointer-events: none; display: none; transition: top 0.12s ease-out; }
 .hl.bad { background: color-mix(in srgb, var(--err) 14%, transparent); border-color: var(--err); }
 textarea { flex: 1; resize: none; border: 0; margin: 0; padding: 10px 12px; background: transparent; color: var(--bone); font: inherit; line-height: var(--lh); white-space: pre; overflow: auto; tab-size: 2; position: relative; z-index: 1; }
+.file { margin: 0; padding: 6px 16px; font: 12px var(--mono); color: var(--arg); border-bottom: 1px solid var(--line); display: none; }
+.live .file { display: block; }
+.live #sample, .live #run, .live #share { display: none; }
+.blurb code { font: 12px var(--mono); color: var(--bone); }
+.blurb .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--acc); box-shadow: 0 0 8px var(--acc); margin-right: 6px; animation: beat 1.4s ease-in-out infinite; }
+@keyframes beat { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .blurb .dot { animation: none; } }
+#live[aria-pressed="true"] { border-color: var(--err); color: #ff8aa0; background: color-mix(in srgb, var(--err) 10%, transparent); }
+.empty small { color: #5b6878; }
 .outcome { margin: 0; padding: 10px 16px; border-top: 1px solid var(--line); font: 12px/1.5 var(--mono); color: var(--dim); min-height: 40px; }
 .outcome.bad { color: #ff8aa0; }
 .outcome.ok b { color: var(--acc); }

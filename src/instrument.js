@@ -15,6 +15,7 @@ function nameOf(node, ancestors) {
   const parent = ancestors[ancestors.length - 2];
   const key = (k) => (k?.type === 'Identifier' ? k.name : k?.type === 'Literal' ? String(k.value) : k?.type === 'PrivateIdentifier' ? '#' + k.name : null);
   if (parent?.type === 'VariableDeclarator' && parent.id.type === 'Identifier') return parent.id.name;
+  if (parent?.type === 'ExportDefaultDeclaration') return 'default export';
   if (parent?.type === 'AssignmentExpression') return srcName(parent.left);
   if (parent?.type === 'Property') return key(parent.key) ?? 'anonymous';
   if (parent?.type === 'MethodDefinition' || parent?.type === 'PropertyDefinition') {
@@ -66,14 +67,22 @@ function paramNames(params) {
 }
 
 /**
- * @param {string} source a JavaScript program (a script, not a module)
- * @returns {{ code: string, fns: { id: number, name: string, line: number, endLine: number, params: string[] }[] }}
- * @throws SyntaxError with .line and .column when the program doesn't parse
+ * @param {string} source JavaScript source
+ * @param {object} [opts]
+ * @param {'inline' | 'wrap'} [opts.mode] 'inline' (the browser) keeps a simple call stack, which is right for
+ *   synchronous code. 'wrap' (Node) runs each function body inside __t.run(call, ...), so the tracer can follow
+ *   a call across awaits with AsyncLocalStorage, and overlapping async calls get the right parent.
+ * @param {'script' | 'module'} [opts.sourceType]
+ * @param {boolean} [opts.cjs] a CommonJS module, where a top-level return is allowed
+ * @param {number} [opts.fnBase] first function id, so ids stay unique across the files of a project
+ * @param {string} [opts.file] the file's path, recorded with each function
+ * @returns {{ code: string, fns: { id: number, name: string, file?: string, line: number, endLine: number, params: string[], async: boolean }[] }}
+ * @throws SyntaxError with .line and .column when the source doesn't parse
  */
-export function instrument(source) {
+export function instrument(source, { mode = 'inline', sourceType = 'script', cjs = false, fnBase = 0, file } = {}) {
   let ast;
   try {
-    ast = acorn.parse(source, { ecmaVersion: 'latest', sourceType: 'script', locations: true, preserveParens: true, allowReturnOutsideFunction: false });
+    ast = acorn.parse(source, { ecmaVersion: 'latest', sourceType, locations: true, preserveParens: true, allowReturnOutsideFunction: cjs, allowHashBang: true });
   } catch (e) {
     const err = new SyntaxError(e.message.replace(/\s*\(\d+:\d+\)$/, ''));
     err.line = e.loc?.line;
@@ -97,9 +106,9 @@ export function instrument(source) {
   });
   found.sort((a, b) => a.node.start - b.node.start);
   for (const { node, name } of found) {
-    const id = fns.length;
+    const id = fnBase + fns.length;
     fnIds.set(node, id);
-    fns.push({ id, name, line: node.loc.start.line, endLine: node.loc.end.line, params: paramNames(node.params), async: !!node.async });
+    fns.push({ id, name, ...(file ? { file } : {}), line: node.loc.start.line, endLine: node.loc.end.line, params: paramNames(node.params), async: !!node.async });
   }
 
   const enclosingFn = (ancestors) => {
@@ -114,10 +123,13 @@ export function instrument(source) {
       case 'ArrowFunctionExpression': {
         if (!fnIds.has(node)) return; // generators are left as they are
         const id = fnIds.get(node);
-        const enter = `const __f=__t.enter(${id},${argsOf(node.params)});try{`;
-        const leave = `}catch(__e){__t.err(__f,__e);throw __e}finally{__t.leave(__f)}`;
+        const wrap = mode === 'wrap';
+        const enter = `const __f=__t.enter(${id},${argsOf(node.params)});` + (wrap ? `return __t.run(__f,${node.async ? 'async ' : ''}()=>{try{` : 'try{');
+        const leave = `}catch(__e){__t.err(__f,__e);throw __e}finally{__t.leave(__f)}` + (wrap ? '});' : '');
         if (node.body.type === 'BlockStatement') {
-          s.appendLeft(node.body.start + 1, enter);
+          // keep "use strict" and other directives first, or they stop being directives
+          const dirs = node.body.body.filter((st, i, all) => st.directive !== undefined && all.slice(0, i).every((x) => x.directive !== undefined));
+          s.appendLeft(dirs.length ? dirs[dirs.length - 1].end : node.body.start + 1, enter);
           s.prependRight(node.body.end - 1, leave);
         } else {
           // concise arrow: x => expr  becomes  x => { ...; return expr }

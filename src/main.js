@@ -1,7 +1,7 @@
 // Inside: the page. Wires the editor, the run, the 3D world, the timeline, the inspector and the hand.
 import { instrument } from './instrument.js';
 import { run, MAX_EVENTS } from './run.js';
-import { buildModel, layout, stackAt, varsAt, show } from './model.js';
+import { buildModel, ModelBuilder, layout, stackAt, varsAt, show } from './model.js';
 import { Scene, MAX_ROOMS } from './scene.js';
 import { SAMPLES } from './samples.js';
 
@@ -11,6 +11,7 @@ const el = {
   blurb: $('blurb'), src: $('src'), gutter: $('gutter'), hl: $('hl'), outcome: $('outcome'),
   view: $('view'), crumbs: $('crumbs'), inspector: $('inspector'), cursor: $('cursor'), cam: $('cam'), video: $('video'), handState: $('handState'), empty: $('empty'),
   start: $('start'), back: $('back'), play: $('play'), fwd: $('fwd'), t: $('t'), marks: $('marks'), step: $('step'), speed: $('speed'), toError: $('toError'), follow: $('follow'),
+  live: $('live'), clear: $('clear'), file: $('file'),
 };
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -165,10 +166,14 @@ function setT(next, quiet = false) {
   describe();
   crumbs();
   inspect();
-  if (t >= max && playing) setPlaying(false);
+  if (t >= max && playing) {
+    setPlaying(false);
+    if (live && liveStatus.state === 'running') setLiveFollow(true);
+  }
 }
 
 function setPlaying(on) {
+  if (on && live && liveFollow) setLiveFollow(false);
   if (on && model && t >= model.events.length - 1) setT(0, true);
   playing = on && !!model;
   el.play.textContent = playing ? '❚❚' : '▶';
@@ -191,9 +196,9 @@ function tick(now) {
 }
 el.play.addEventListener('click', () => setPlaying(!playing));
 el.start.addEventListener('click', () => { setPlaying(false); setT(0, true); });
-el.back.addEventListener('click', () => { setPlaying(false); setT(t - 1); });
-el.fwd.addEventListener('click', () => { setPlaying(false); setT(t + 1); });
-el.t.addEventListener('input', () => { setPlaying(false); setT(Number(el.t.value)); });
+el.back.addEventListener('click', () => { setPlaying(false); setLiveFollow(false); setT(t - 1); });
+el.fwd.addEventListener('click', () => { setPlaying(false); setLiveFollow(false); setT(t + 1); });
+el.t.addEventListener('input', () => { setPlaying(false); setLiveFollow(false); setT(Number(el.t.value)); });
 el.toError.addEventListener('click', jumpToError);
 el.follow.addEventListener('click', () => {
   const on = el.follow.getAttribute('aria-pressed') !== 'true';
@@ -237,12 +242,19 @@ function describe() {
   } else if (e.k === 'log') {
     html += `console: ${esc(e.text)}`;
   } else if (e.k === 'err') {
-    html += `<span class="bad">✗ ${esc(show(e.error, 80))} in ${esc(where)}</span>`;
-    line = call.sets.filter((s) => s.at <= t).pop()?.line ?? fns[call.fn]?.line ?? 0;
+    html += `<span class="bad">✗ ${esc(show(e.error, 80))} in ${esc(where)}${e.line ? ` (line ${e.line})` : ''}</span>`;
+    // the stack says exactly where it was thrown, when it's in this call's own file
+    const own = fns[call.fn]?.file;
+    const sameFile = !e.file || !own || e.file.endsWith(own);
+    line = (e.line && sameFile ? e.line : 0) || call.sets.filter((s) => s.at <= t).pop()?.line || fns[call.fn]?.line || 0;
     bad = true;
   }
   el.step.innerHTML = html;
-  if (line) highlight(line, bad);
+  if (!line) return;
+  if (live) {
+    const file = (e.k === 'call' ? fns[e.fn] : fns[call.fn])?.file;
+    if (file) showFile(file).then((ok) => ok && highlight(line, bad));
+  } else highlight(line, bad);
 }
 
 function crumbs() {
@@ -424,6 +436,7 @@ function handEvent(ev) {
     if (c) { select(c); setPlaying(false); }
   } else if (ev.type === 'scrub' && model) {
     setPlaying(false);
+    setLiveFollow(false);
     const span = Math.max(80, model.events.length * 0.9);
     setT(t + ev.dx * span);
   } else if (ev.type === 'toggle') {
@@ -431,10 +444,107 @@ function handEvent(ev) {
   }
 }
 
+// ---------- live: a program running under the `inside` command ----------
+let live = false;
+let liveFollow = true;
+let liveStatus = {};
+let builder = null;
+let updateTimer = 0;
+const sources = new Map(); // file → Promise<text | null>
+let shownFile = '';
+
+function setLiveFollow(on) {
+  if (!live) return;
+  liveFollow = on;
+  el.live.setAttribute('aria-pressed', String(on));
+  if (on) { setPlaying(false); setT(model ? model.events.length - 1 : 0); }
+}
+
+function showFile(file) {
+  if (file === shownFile) return Promise.resolve(true);
+  if (!sources.has(file)) sources.set(file, fetch(`/__inside/source?file=${encodeURIComponent(file)}`).then((r) => (r.ok ? r.text() : null)).catch(() => null));
+  return sources.get(file).then((text) => {
+    if (text == null) return false;
+    if (shownFile !== file) {
+      shownFile = file;
+      hlLine = 0;
+      setCode(text);
+      el.file.textContent = file;
+    }
+    return true;
+  });
+}
+
+function liveSummary() {
+  const s = liveStatus;
+  const state = s.state === 'running' ? '<span class="dot"></span>running' : s.state === 'exited' ? (s.signal ? `stopped (${esc(s.signal)})` : `exited with code ${s.code}`) : s.state === 'saved' ? 'a saved run' : esc(s.state ?? '');
+  el.blurb.innerHTML = `Watching <code>${esc(s.command ?? '')}</code> · ${state}`;
+}
+
+function liveUpdate() {
+  updateTimer = 0;
+  const first = !model;
+  model = layout(builder.model());
+  fns = model.fns;
+  scene.setModel(model, { keep: !first });
+  el.empty.hidden = model.calls.length > 1;
+  const steps = model.events.length;
+  el.t.max = String(Math.max(0, steps - 1));
+  baseSpeed = Math.min(600, Math.max(5, steps / 15));
+  el.toError.hidden = model.firstError < 0;
+  const nCalls = model.calls.length - 1;
+  const errs = model.calls.filter((c) => c.error && !c.threw).length;
+  const parts = [`<b>${nCalls}</b> call${nCalls === 1 ? '' : 's'}`, `${steps} steps`];
+  if (errs) parts.push(`<span style="color:#ff8aa0">${errs} error${errs > 1 ? 's' : ''}</span>`);
+  if (model.calls.length > MAX_ROOMS) parts.push(`showing the first ${MAX_ROOMS}: press Clear to start fresh`);
+  for (const n of model.notes.slice(0, 2)) parts.push(`${esc(n.name ?? 'a function')} ${esc(n.text)}`);
+  const lastLog = model.events.findLast((e) => e.k === 'log');
+  el.outcome.className = errs ? 'outcome bad' : 'outcome ok';
+  el.outcome.innerHTML = parts.join(' · ') + (lastLog ? `<br>console: ${esc(lastLog.text)}` : '');
+  drawMarks();
+  if (liveFollow) setT(steps - 1);
+  else setT(t, true);
+}
+function scheduleUpdate() {
+  if (!updateTimer) updateTimer = setTimeout(liveUpdate, model ? 250 : 30);
+}
+
+function startLive(info) {
+  live = true;
+  liveStatus = info;
+  document.body.classList.add('live');
+  el.src.readOnly = true;
+  el.live.hidden = el.clear.hidden = false;
+  setCode('// The code of whichever call you look at shows up here.\n');
+  el.empty.innerHTML = '<p>Waiting for the program to call something…<br><small>Use your app, and its calls will appear here as they happen.</small></p>';
+  liveSummary();
+  builder = new ModelBuilder();
+  const stream = new EventSource('/__inside/stream');
+  stream.addEventListener('batch', (e) => { builder.add(JSON.parse(e.data)); scheduleUpdate(); });
+  stream.addEventListener('status', (e) => { liveStatus = JSON.parse(e.data); liveSummary(); });
+}
+el.live.addEventListener('click', () => setLiveFollow(el.live.getAttribute('aria-pressed') !== 'true'));
+el.clear.addEventListener('click', () => {
+  // keep the function table, forget the calls: what you do next starts a clean slate
+  builder = new ModelBuilder(builder.fns);
+  model = null;
+  select(null);
+  liveFollow = true;
+  el.live.setAttribute('aria-pressed', 'true');
+  el.empty.hidden = false;
+  scene.clear();
+  scene.model = null;
+  liveUpdate();
+});
+
 // ---------- start ----------
 el.help.addEventListener('click', () => el.about.showModal());
+// the `inside` command marks the page it serves; anywhere else this is the playground
+const info = document.documentElement.dataset.live ? await fetch('/__inside/info', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null;
 const shared = location.hash.startsWith('#code=') ? (() => { try { return fromB64(location.hash.slice(6)); } catch { return null; } })() : null;
-if (shared) {
+if (info?.mode === 'live') {
+  startLive(info);
+} else if (shared) {
   el.sample.value = 'own';
   el.blurb.textContent = 'A program someone shared with you. Press Run to walk through it.';
   setCode(shared);
