@@ -1,35 +1,62 @@
 # Inside
 
-**Walk inside your running code.** Run a JavaScript program and it becomes a place: every function call is a glass room, corridors lead to the calls it made, values fly down the corridors, and slow calls glow hot. Rewind and fast-forward time with the timeline, or with a sweep of your hand in front of the webcam.
+**Walk inside your running code.** Every function call becomes a glass room in 3D. Requests branch out live as they hit your server, values fly down the corridors, slow code glows hot, and a crash lights up red at the exact line that threw. Rewind time with the timeline, or with a sweep of your hand in front of the webcam.
 
-- **Rooms are calls.** Deeper calls sit further away. Grab a room to see its arguments, its return value or error, and its variables at that exact moment.
-- **Values move.** Blue particles carry arguments in, green ones carry return values back, red ones burst out of the call that threw.
-- **Time is yours.** Play, pause, step, scrub, jump to the first error, or jump to when a call started or finished. The line of code that ran lights up in the editor.
-- **Hands, if you like.** Point to aim, pinch to grab a room, move an open hand left or right to scrub through time, make a fist to play or pause. Tracking runs on your computer with MediaPipe; the picture never leaves it.
-- **Private.** Your code runs in a Web Worker on your machine and is never sent anywhere. The hand model is served with the app.
-- **Shareable.** "Share" puts the program in the link, so anyone who opens it can walk through the same run.
+![Inside running a program: rooms appear as calls happen, then "Jump to error" flies to the red room where a TypeError was thrown, with line 19 highlighted](docs/demo.gif)
 
-## Watch a Node app live
+## Try it
 
 ```sh
-npx inside server.js            # or: inside node --flag server.js, inside view .inside/run-….jsonl
+git clone https://github.com/divinadevosai/inside
+cd inside
+npm install          # also builds the viewer
+npm run example      # a small shop server, watched live
 ```
 
-Open the link it prints, then use your app. Every request builds its own branch of rooms as it happens; a crash turns red right away, and **Jump to error** opens the file at the exact line that threw. **● Live** keeps you at the newest moment; scrub back and it stops following. **Clear** forgets what's happened so far, so you can press one button in your app and see only that.
+Open the link it prints, then open http://localhost:3000/ in another tab and click around. One page is slow, one has a bug: find them from the inside.
+
+Needs **Node 20.6 or newer** and a browser with WebGL (any recent Chrome, Edge, Firefox or Safari).
+
+## What you're looking at
+
+- **Rooms are calls.** Deeper calls sit further away. Grab a room (click, or pinch) to see its arguments, its return value or error, and its variables at that exact moment.
+- **Values move.** Blue particles carry arguments in, green ones carry return values back, red ones burst out of the call that threw.
+- **Heat is time.** A call's own time (not counting the calls it made) sets its colour and height, so the slow part of a request stands out.
+- **Time is yours.** Play, pause, step, scrub, jump to the first error, or jump to when any call started or finished. The line that ran lights up in the code.
+- **Hands, if you like.** Point to aim, pinch to grab a room, move an open hand left or right to scrub through time, make a fist to play or pause. Tracking runs on your computer with MediaPipe; the picture never leaves it.
+
+## Watch your own Node app
+
+From the inside folder, link the command once:
+
+```sh
+npm link
+```
+
+Then, in your own project:
+
+```sh
+inside server.js                  # run it and watch it live
+inside node --flag server.js      # pass flags through to node
+inside view .inside/run-….jsonl   # open a run you saved earlier
+```
+
+Open the link it prints, then use your app. Every request builds its own branch of rooms as it happens. **● Live** keeps you at the newest moment (scrub back and it stops following), and **Clear** forgets what's happened so far, so you can press one button in your app and see only that.
 
 - Your project's own files are instrumented as Node loads them (CommonJS and ES modules); `node_modules` is left alone.
 - Async code is followed properly with `AsyncLocalStorage`: two requests running at the same time each keep their own calls.
-- Hot loops can't bury the run or slow the app to a crawl: each call keeps its first 50 variable changes (then a count), each function its first 5,000 calls. Recording errors never reach your program.
+- Hot loops can't bury the run or take your app down: each call keeps its first 50 variable changes (then a count), each function its first 5,000 calls. Recording errors never reach your program.
+- Recording adds overhead, so this is a debugging tool, not something to leave on in production.
 - Every run is saved to `.inside/` as a JSON-lines file you can open again later with `inside view`.
 - The viewer and your source files are served on `localhost` only, and only files the run actually used can be read.
 
-Try it on the example shop API: `npm run example`, then open http://localhost:3000/ in another tab. One route is slow and one has a bug.
+There's also a **browser playground** (`npm run dev`, or the hosted version): paste a self-contained JavaScript program and walk through it, no install needed. **Share** puts the program in the link.
 
 ### Other languages
 
 The viewer doesn't know it's looking at JavaScript. It reads a simple stream of events (`call`, `ret`, `err`, `leave`, `set`, `log`, `fn`, described at the top of `src/runtime.js`). Anything that writes those, such as a Python tracer using `sys.settrace` or an OpenTelemetry bridge, can be walked through the same way.
 
-## Run it
+## Develop
 
 ```sh
 npm install
@@ -56,6 +83,6 @@ The first build downloads MediaPipe's hand model (about 8 MB) into `.cache/`.
 - Generator functions run but aren't drawn as rooms.
 - Big runs show the first 1,500 calls.
 
-## Licences
+## Licence
 
-Code © 2026 Sweeney Creative. Includes three.js (MIT), acorn (MIT), magic-string (MIT) and Google MediaPipe Tasks Vision with its hand landmark model (Apache 2.0). Fonts: Instrument Sans and JetBrains Mono (SIL Open Font License, see `public/fonts/LICENSE.txt`).
+MIT, see [LICENSE](LICENSE). © 2026 Sweeney Creative. Includes three.js (MIT), acorn (MIT), magic-string (MIT) and Google MediaPipe Tasks Vision with its hand landmark model (Apache 2.0). Fonts: Instrument Sans and JetBrains Mono (SIL Open Font License, see `public/fonts/LICENSE.txt`).
