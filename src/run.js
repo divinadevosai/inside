@@ -9,7 +9,7 @@ function workerSource() {
   return `
 const makeTracer = ${makeTracer.toString()};
 self.onmessage = (msg) => {
-  const __t = makeTracer(${MAX_EVENTS});
+  const __t = makeTracer(${MAX_EVENTS}, null, { lineOffset: 3 });
   const con = {};
   for (const level of ['log', 'info', 'warn', 'error', 'debug']) con[level] = (...a) => __t.log(level, a);
   let outcome = 'done', error = null;

@@ -5,7 +5,7 @@ import { buildModel } from '../src/model.js';
 
 export function trace(src, max = 40000) {
   const { code, fns } = instrument(src);
-  const t = makeTracer(max);
+  const t = makeTracer(max, null, { lineOffset: 3 }); // the same Function wrapper the browser worker uses
   const con = { log: (...a) => t.log('log', a), warn: (...a) => t.log('warn', a), error: (...a) => t.log('error', a) };
   let error = null;
   try {

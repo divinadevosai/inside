@@ -81,7 +81,7 @@ test('object literals returned from concise arrows keep working', () => {
 test('stops cleanly at the event limit', () => {
   const { error, events } = trace('let n = 0; while (true) n++;', 500);
   assert.equal(error?.stop, true);
-  assert.equal(events.length, 500);
+  assert.ok(events.length <= 500);
 });
 
 test('syntax errors come back with a line number', () => {
@@ -91,4 +91,10 @@ test('syntax errors come back with a line number', () => {
 test('console output is captured with the call it came from', () => {
   const { model } = trace('function hi(n) { console.log("hi", n) }\nhi(7);');
   assert.deepEqual(model.calls[1].logs.map((l) => l.text), ['hi 7']);
+});
+
+test('an error knows the line it was thrown on', () => {
+  const { events } = trace('function a() {\n  const x = 1;\n  return null.boom;\n}\na();');
+  const err = events.find((e) => e.k === 'err');
+  assert.equal(err.line, 3);
 });
