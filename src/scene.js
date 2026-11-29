@@ -142,10 +142,12 @@ export class Scene {
     return { points, live: [], pos, col, geo };
   }
 
-  /** Build the world for a new run. */
-  setModel(model) {
+  /** Build the world for a new run. With keep (a live run growing), the camera, selection and room states stay. */
+  setModel(model, { keep = false } = {}) {
+    const sel = keep ? this.selected : null, hov = keep ? this.hovered : null;
     this.clear();
     this.model = model;
+    this.byC = null;
     const calls = (this.calls = model.calls.slice(0, MAX_ROOMS));
     this.truncated = model.calls.length > calls.length;
     const n = calls.length;
@@ -154,7 +156,7 @@ export class Scene {
       c.w = c === model.root ? 7 : 3.2;
       c.h = c === model.root ? 0.5 : 1.1 + c.heat * 3.4;
       c.base = heatColor(c.heat);
-      c.scale = c === model.root ? 1 : 0;
+      if (!keep || c.scale === undefined) c.scale = c === model.root ? 1 : 0;
       c.key = null;
     });
 
@@ -213,8 +215,24 @@ export class Scene {
     }
     this.tag = null;
     this.dirty = true;
-    this.setTime(0, { quiet: true });
+    if (keep) {
+      this.selected = sel && sel.i !== undefined ? sel : null;
+      this.hovered = hov && hov.i !== undefined ? hov : null;
+      if (this.selected) this.updateTag();
+      this.setTime(this.t, { quiet: true });
+      this.overviewFor();
+    } else {
+      this.setTime(0, { quiet: true });
+      this.frameAll();
+    }
+  }
+
+  /** Work out the whole-run view without moving the camera there. */
+  overviewFor() {
+    const pos = this.camera.position.clone(), tgt = this.controls.target.clone();
     this.frameAll();
+    this.camera.position.copy(pos);
+    this.controls.target.copy(tgt);
   }
 
   clear() {

@@ -24,6 +24,7 @@
   <main class="layout">
     <section class="code" aria-label="Program">
       <p class="blurb" id="blurb"></p>
+      <p class="file" id="file"></p>
       <div class="editor">
         <ol class="gutter" id="gutter" aria-hidden="true"></ol>
         <div class="hl" id="hl" aria-hidden="true"></div>
@@ -58,6 +59,8 @@
     <div class="controls">
       <label class="pick small"><span class="sr">Speed</span><select id="speed"><option value="0.35">Slow</option><option value="1" selected>Normal</option><option value="3">Fast</option><option value="10">Very fast</option></select></label>
       <button class="btn ghost" id="toError" type="button" hidden>Jump to error</button>
+      <button class="btn ghost" id="clear" type="button" hidden title="Forget what's happened so far, and start fresh">Clear</button>
+      <button class="btn ghost" id="live" type="button" hidden aria-pressed="true">● Live</button>
       <button class="btn ghost" id="follow" type="button" aria-pressed="true">Follow</button>
     </div>
   </footer>
