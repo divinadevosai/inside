@@ -76,10 +76,12 @@ function paramNames(params) {
  * @param {boolean} [opts.cjs] a CommonJS module, where a top-level return is allowed
  * @param {number} [opts.fnBase] first function id, so ids stay unique across the files of a project
  * @param {string} [opts.file] the file's path, recorded with each function
+ * @param {number[]} [opts.lineMap] line in this source → line in the original file (when the source was reformatted, e.g. TypeScript enums)
  * @returns {{ code: string, fns: { id: number, name: string, file?: string, line: number, endLine: number, params: string[], async: boolean }[] }}
  * @throws SyntaxError with .line and .column when the source doesn't parse
  */
-export function instrument(source, { mode = 'inline', sourceType = 'script', cjs = false, fnBase = 0, file } = {}) {
+export function instrument(source, { mode = 'inline', sourceType = 'script', cjs = false, fnBase = 0, file, lineMap } = {}) {
+  const L = (n) => (lineMap ? lineMap[n] || n : n);
   let ast;
   try {
     ast = acorn.parse(source, { ecmaVersion: 'latest', sourceType, locations: true, preserveParens: true, allowReturnOutsideFunction: cjs, allowHashBang: true });
@@ -108,7 +110,7 @@ export function instrument(source, { mode = 'inline', sourceType = 'script', cjs
   for (const { node, name } of found) {
     const id = fnBase + fns.length;
     fnIds.set(node, id);
-    fns.push({ id, name, ...(file ? { file } : {}), line: node.loc.start.line, endLine: node.loc.end.line, params: paramNames(node.params), async: !!node.async });
+    fns.push({ id, name, ...(file ? { file } : {}), line: L(node.loc.start.line), endLine: L(node.loc.end.line), params: paramNames(node.params), async: !!node.async });
   }
 
   const enclosingFn = (ancestors) => {
@@ -148,7 +150,7 @@ export function instrument(source, { mode = 'inline', sourceType = 'script', cjs
       case 'VariableDeclarator': {
         if (!node.init || node.id.type !== 'Identifier') return;
         // for (const x of xs) has no init; for (let i = 0; ...) does, and is fine to wrap
-        open(node.init.start, `__t.v(${JSON.stringify(node.id.name)},${node.loc.start.line},(`);
+        open(node.init.start, `__t.v(${JSON.stringify(node.id.name)},${L(node.loc.start.line)},(`);
         close(node.init.end, '))');
         return;
       }
@@ -156,7 +158,7 @@ export function instrument(source, { mode = 'inline', sourceType = 'script', cjs
         const name = srcName(node.left);
         if (!name) return;
         // the whole assignment, so x += 1 reports the new value
-        open(node.start, `__t.v(${JSON.stringify(name)},${node.loc.start.line},(`);
+        open(node.start, `__t.v(${JSON.stringify(name)},${L(node.loc.start.line)},(`);
         close(node.end, '))');
         return;
       }
@@ -164,7 +166,7 @@ export function instrument(source, { mode = 'inline', sourceType = 'script', cjs
         if (node.argument.type !== 'Identifier') return;
         const n = node.argument.name;
         // __t.u returns its first argument, so i++ still gives the old value and ++i the new one
-        open(node.start, `__t.u(${JSON.stringify(n)},${node.loc.start.line},`);
+        open(node.start, `__t.u(${JSON.stringify(n)},${L(node.loc.start.line)},`);
         close(node.end, `,${n})`);
         return;
       }

@@ -85,6 +85,7 @@ export function makeTracer(maxEvents, als = null, limits = {}) {
 
   // the line an error was thrown on, from its stack: the first frame that's the program's own code
   const lineOffset = limits.lineOffset ?? 0;
+  const lineMaps = new Map();
   function where(e) {
     const stack = e && typeof e === 'object' && typeof e.stack === 'string' ? e.stack : '';
     for (const l of stack.split('\n').slice(1, 12)) {
@@ -92,7 +93,11 @@ export function makeTracer(maxEvents, als = null, limits = {}) {
       const anon = /<anonymous>:(\d+):\d+\)?\s*$/.exec(l);
       if (anon) return { line: Number(anon[1]) - lineOffset };
       const m = /\(?((?:file:\/\/)?[^\s()]+):(\d+):\d+\)?\s*$/.exec(l);
-      if (m) return { line: Number(m[2]), file: m[1].replace(/^file:\/\//, '') };
+      if (m) {
+        const file = decodeURI(m[1].replace(/^file:\/\//, ''));
+        const map = lineMaps.get(file);
+        return { line: (map && map[Number(m[2])]) || Number(m[2]), file };
+      }
     }
     return {};
   }
@@ -125,6 +130,10 @@ export function makeTracer(maxEvents, als = null, limits = {}) {
     },
     run(c, body) {
       return als ? als.run(c < 0 ? -c - 1 : c, body) : body();
+    },
+    /** A reformatted file's line map (generated line → original line), so error lines point at the original. */
+    lines(file, map) {
+      lineMaps.set(file, map);
     },
     /** Functions a file defines (the Node adapter calls this at the top of each file it instruments). */
     fns(list) {
