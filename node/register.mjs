@@ -2,12 +2,12 @@
 // Sets up the tracer, instruments the project's files as they load, and writes the trace to a file
 // that the `inside` command streams to the viewer.
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import Module, { register } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { makeTracer } from '../src/runtime.js';
-import { shouldTrace, transform } from './transform.js';
+import { jsOnly, shouldTrace, transform } from './transform.js';
 
 const out = process.env.INSIDE_TRACE_FILE;
 const root = resolve(process.env.INSIDE_ROOT || process.cwd());
@@ -27,6 +27,20 @@ Module.prototype._compile = function (content, filename) {
   if (shouldTrace(filename, root, self)) content = transform(content, filename, root, { sourceType: 'script', cjs: true }, counter, warn);
   return compile.call(this, content, filename);
 };
+// TypeScript loaded with require(): strip the types, then compile it like JavaScript (the hook above
+// instruments it). Also let require('./db') and require('./db.js') find db.ts, as TypeScript projects expect.
+const readTs = (module, filename) => module._compile(shouldTrace(filename, root, self) ? readFileSync(filename, 'utf8') : jsOnly(readFileSync(filename, 'utf8'), filename, warn), filename);
+for (const ext of ['.ts', '.cts', '.mts']) Module._extensions[ext] = readTs;
+const resolveFilename = Module._resolveFilename;
+Module._resolveFilename = function (request, parent, ...rest) {
+  try {
+    return resolveFilename.call(this, request, parent, ...rest);
+  } catch (err) {
+    if (err?.code !== 'MODULE_NOT_FOUND' || !/^\.{1,2}\//.test(request) || !/\.js$/.test(request)) throw err;
+    return resolveFilename.call(this, request.replace(/\.js$/, '.ts'), parent, ...rest);
+  }
+};
+
 // ES modules: the same, through a loader hook
 register(pathToFileURL(resolve(self, 'node/loader.mjs')), { data: { counter: shared, root, self } });
 

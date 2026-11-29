@@ -15,7 +15,7 @@ npm run example      # a small shop server, watched live
 
 Open the link it prints, then open http://localhost:3000/ in another tab and click around. One page is slow, one has a bug: find them from the inside.
 
-Needs **Node 20.6 or newer** and a browser with WebGL (any recent Chrome, Edge, Firefox or Safari).
+Needs **Node 20.6 or newer** (22.13+ for TypeScript) and a browser with WebGL (any recent Chrome, Edge, Firefox or Safari).
 
 ## What you're looking at
 
@@ -44,6 +44,7 @@ inside view .inside/run-….jsonl   # open a run you saved earlier
 Open the link it prints, then use your app. Every request builds its own branch of rooms as it happens. **● Live** keeps you at the newest moment (scrub back and it stops following), and **Clear** forgets what's happened so far, so you can press one button in your app and see only that.
 
 - Your project's own files are instrumented as Node loads them (CommonJS and ES modules); `node_modules` is left alone.
+- **TypeScript works directly:** `inside server.ts`. Types are stripped with Node's built-in stripper, which keeps every line where it was, so errors point at the right line of your `.ts` file and the viewer shows your real source. `import './db.js'` finds `db.ts`, as TypeScript projects expect. Needs Node 22.13 or newer.
 - Async code is followed properly with `AsyncLocalStorage`: two requests running at the same time each keep their own calls.
 - Hot loops can't bury the run or take your app down: each call keeps its first 50 variable changes (then a count), each function its first 5,000 calls. Recording errors never reach your program.
 - Recording adds overhead, so this is a debugging tool, not something to leave on in production.
@@ -79,7 +80,7 @@ The first build downloads MediaPipe's hand model (about 8 MB) into `.cache/`.
 
 - In the browser playground: plain JavaScript that runs on its own (no `import`, no DOM, no network). For real projects use the `inside` command.
 - The live view draws the first 1,500 calls since the last Clear.
-- TypeScript isn't instrumented yet (run the compiled JavaScript).
+- TypeScript: `.tsx`/JSX and `tsconfig` path aliases (`@/utils`) aren't supported yet. Enums and namespaces work, using Node's transform mode with lines mapped back from its source map.
 - Generator functions run but aren't drawn as rooms.
 - Big runs show the first 1,500 calls.
 
