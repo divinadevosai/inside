@@ -1,8 +1,8 @@
 // Inside: the page. Wires the editor, the run, the 3D world, the timeline, the inspector and the hand.
 import { instrument } from './instrument.js';
 import { run, MAX_EVENTS } from './run.js';
-import { buildModel, ModelBuilder, layout, stackAt, varsAt, show } from './model.js';
-import { Scene, MAX_ROOMS } from './scene.js';
+import { buildModel, ModelBuilder, buildView, layout, reveal, keyOf, stackAt, varsAt, show } from './model.js';
+import { Scene } from './scene.js';
 import { SAMPLES } from './samples.js';
 
 const $ = (id) => document.getElementById(id);
@@ -127,7 +127,10 @@ async function go() {
     el.outcome.textContent = res.error || 'Nothing happened: the program made no calls and changed no variables.';
     return;
   }
-  model = layout(buildModel(res.events, fns));
+  full = buildModel(res.events, fns);
+  expanded.clear();
+  viewCache.clear();
+  model = view();
   scene.setModel(model);
   scene.follow = true;
   el.follow.setAttribute('aria-pressed', 'true');
@@ -138,12 +141,12 @@ async function go() {
   baseSpeed = Math.min(600, Math.max(5, steps / 15));
   el.toError.hidden = model.firstError < 0;
 
-  const nCalls = model.calls.length - 1;
-  const errs = model.calls.filter((c) => c.error && !c.threw).length;
-  const parts = [`<b>${nCalls}</b> call${nCalls === 1 ? '' : 's'}`, `${steps} steps`, `${res.ms.toFixed(res.ms < 10 ? 1 : 0)} ms`];
+  const nCalls = model.total - 1;
+  const errs = full.calls.filter((c) => c.error && !c.threw).length;
+  const parts = [`<b>${nCalls.toLocaleString()}</b> call${nCalls === 1 ? '' : 's'}`, `${steps} steps`, `${res.ms.toFixed(res.ms < 10 ? 1 : 0)} ms`];
   if (errs) parts.push(`<span style="color:#ff8aa0">${errs} error${errs > 1 ? 's' : ''}</span>`);
-  if (res.outcome === 'limit') parts.push(`stopped at ${MAX_EVENTS.toLocaleString()} steps`);
-  if (model.calls.length > MAX_ROOMS) parts.push(`showing the first ${MAX_ROOMS} calls`);
+  if (res.outcome === 'limit') parts.push(`stopped early: the playground's limit is ${MAX_EVENTS.toLocaleString()} steps and about ${(MAX_EVENTS * 25 / 1e6).toFixed(0)} million operations (the inside command has no such limit)`);
+  parts.push(...foldNote());
   const last = [...model.events].reverse().find((e) => e.k === 'log');
   el.outcome.className = res.outcome === 'error' ? 'outcome bad' : 'outcome ok';
   el.outcome.innerHTML = parts.join(' · ') + (res.outcome === 'error' ? `<br>${esc(res.error)}` : last ? `<br>console: ${esc(last.text)}` : '');
@@ -211,9 +214,8 @@ function jumpToError() {
   if (!model || model.firstError < 0) return;
   setPlaying(false);
   setT(model.firstError);
-  const c = model.calls.find((x) => x.errAt === model.firstError) ?? model.root;
-  select(c);
-  if (c !== model.root) scene.flyTo(c);
+  const c = full.calls.find((x) => x.errAt === model.firstError) ?? model.root;
+  showCall(c);
   el.follow.setAttribute('aria-pressed', 'false');
 }
 
@@ -266,8 +268,7 @@ el.crumbs.addEventListener('click', (e) => {
   const b = e.target.closest('button[data-c]');
   if (!b) return;
   const c = model.byC.get(Number(b.dataset.c));
-  select(c);
-  if (c && c !== model.root) scene.flyTo(c);
+  if (c) showCall(c);
 });
 
 // ---------- the timeline's marks: where calls bunch up, and where errors happened ----------
@@ -304,6 +305,70 @@ new ResizeObserver(drawMarks).observe(el.marks);
 
 // ---------- grabbing rooms and the inspector ----------
 let selected = null;
+
+// ---------- zoom: what's drawn, and opening rooms up ----------
+let full = null; // every call in the run
+const expanded = new Set(); // rooms you've opened (call numbers and group keys)
+const viewCache = new Map(); // group rooms, kept between rebuilds so they keep their place and state
+
+function view() {
+  return layout(buildView(full, { expanded, cache: viewCache }));
+}
+function rebuild() {
+  model = view();
+  scene.setModel(model, { keep: true });
+  // keep the "N rooms drawn" note in the summary up to date
+  const note = el.outcome.querySelector('.fold');
+  const text = foldNote()[0];
+  if (note) note.outerHTML = text ? text : '';
+}
+const canOpen = (c) => !!c && (c.group ? !expanded.has(c.key) : c.hidden > 0);
+function foldNote() {
+  const drawn = model.calls.length - 1, total = model.total - 1;
+  return drawn < total ? [`<span class="fold">${drawn.toLocaleString()} rooms drawn · double-click a room marked <b>+</b> or <b>▸</b> to open it</span>`] : [];
+}
+/** Open a closed room or a group, and look at it. */
+function openRoom(c) {
+  expanded.add(keyOf(c));
+  rebuild();
+  select(c);
+  scene.flyTo(c);
+}
+function foldRoom(c) {
+  expanded.delete(keyOf(c));
+  rebuild();
+  select(c);
+}
+/** Grab any call, opening whatever it's folded inside so it's drawn. */
+function showCall(c) {
+  if (c !== model.root && !scene.drawn?.has(c)) {
+    reveal(c, expanded);
+    rebuild();
+  }
+  select(c);
+  if (c !== model.root) scene.flyTo(c);
+  el.follow.setAttribute('aria-pressed', 'false');
+}
+
+function inspectGroup(g) {
+  const fmt = (ms) => (ms < 1 ? `${ms.toFixed(2)} ms` : `${ms.toFixed(1)} ms`);
+  const open = expanded.has(g.key);
+  el.inspector.innerHTML = `
+    <button class="btn ghost icon close" type="button" data-act="close" aria-label="Close">×</button>
+    <h2>${esc(g.base)} <span class="times">×${g.count.toLocaleString()}</span></h2>
+    <p class="sub">${g.count.toLocaleString()} calls to ${esc(g.base)}() from ${esc(g.parent === model.root ? 'the top level' : g.parent.name)}${g.line ? ` · line ${g.line}` : ''}</p>
+    <h3>Time</h3>
+    <dl><dt>total</dt><dd>${fmt(g.ms)}</dd><dt>average</dt><dd>${fmt(g.ms / g.count)}</dd><dt>slowest</dt><dd>${fmt(g.slowest.ms)} <small>${esc(g.base)}(${esc(g.slowest.args.map((a) => show(a, 16)).join(', '))})</small></dd></dl>
+    ${g.errors ? `<h3>Errors</h3><div class="val bad">${g.errors} of them threw: ${esc(show(g.error, 160))}</div>` : ''}
+    ${g.more ? `<p class="inside-note">Showing the first 400; ${g.more.toLocaleString()} more aren't drawn.</p>` : ''}
+    <div class="links">
+      ${open ? `<button class="btn ghost" type="button" data-act="fold">Fold them back up</button>` : `<button class="btn run" type="button" data-act="open">Open: show all ${g.count.toLocaleString()}</button>`}
+      <button class="btn ghost" type="button" data-act="slowest">Grab the slowest</button>
+      ${g.errors ? `<button class="btn ghost" type="button" data-act="first-error">Grab the one that threw</button>` : ''}
+      <button class="btn ghost" type="button" data-act="parent">↑ ${esc(g.parent === model.root ? 'program' : g.parent.name)}</button>
+    </div>`;
+  if (tagKey !== `g${g.key}`) { tagKey = `g${g.key}`; scene.updateTag(); }
+}
 function select(c) {
   selected = c;
   scene.select(c);
@@ -315,6 +380,7 @@ function inspect() {
   const c = selected ?? (model ? scene.current() : null);
   if (!c || !model) { el.inspector.hidden = true; return; }
   el.inspector.hidden = false;
+  if (c.group) return inspectGroup(c);
   const st = scene.state(c);
   const isRoot = c === model.root;
   const vars = varsAt(c, t);
@@ -335,7 +401,10 @@ function inspect() {
     ${isRoot ? '' : `<h3>${c.error && c.threw ? 'Result' : 'Returned'}</h3>${result}`}
     ${vars.size ? `<h3>Variables at this moment</h3><dl>${[...vars.values()].map((v) => `<dt>${esc(v.name)}</dt><dd>${esc(show(v.value, 120))} <small>line ${v.line}</small></dd>`).join('')}</dl>` : ''}
     ${logs.length ? `<h3>Console</h3><ul class="logs">${logs.slice(-8).map((l) => `<li>${esc(l.text)}</li>`).join('')}</ul>` : ''}
+    ${c.hidden ? `<p class="inside-note">${c.hidden.toLocaleString()} call${c.hidden > 1 ? 's' : ''} inside, not drawn yet.</p>` : ''}
     <div class="links">
+      ${c.hidden ? `<button class="btn run" type="button" data-act="open">Open: show what's inside</button>` : ''}
+      ${!isRoot && expanded.has(keyOf(c)) && c.vchildren?.length ? `<button class="btn ghost" type="button" data-act="fold">Fold it back up</button>` : ''}
       ${c.parent ? `<button class="btn ghost" type="button" data-act="parent">↑ ${esc(c.parent === model.root ? 'program' : c.parent.name)}</button>` : ''}
       ${!isRoot ? `<button class="btn ghost" type="button" data-act="go-start">⏮ When it was called</button><button class="btn ghost" type="button" data-act="go-end">⏭ When it finished</button>` : ''}
     </div>`;
@@ -349,7 +418,11 @@ el.inspector.addEventListener('click', (e) => {
   const c = selected ?? scene.current();
   if (!act || !c) return;
   if (act === 'close') { select(null); el.inspector.hidden = true; }
-  if (act === 'parent' && c.parent) { select(c.parent); if (c.parent !== model.root) scene.flyTo(c.parent); }
+  if (act === 'parent' && c.parent) showCall(c.parent);
+  if (act === 'open') openRoom(c);
+  if (act === 'fold') foldRoom(c);
+  if (act === 'slowest' && c.slowest) showCall(c.slowest);
+  if (act === 'first-error' && c.group) { const bad = c.members.find((m) => m.errAt === c.errAt); if (bad) { setPlaying(false); setT(bad.errAt); showCall(bad); } }
   if (act === 'go-start') { setPlaying(false); setT(c.from); }
   if (act === 'go-end') { setPlaying(false); setT(Math.min(c.to, model.events.length - 1)); }
 });
@@ -371,7 +444,9 @@ el.view.addEventListener('click', (e) => {
 });
 el.view.addEventListener('dblclick', (e) => {
   const c = model && scene.pick(...norm(e));
-  if (c) scene.flyTo(c);
+  if (!c) return;
+  if (canOpen(c)) openRoom(c);
+  else scene.flyTo(c);
 });
 
 // ---------- keys ----------
@@ -433,7 +508,9 @@ function handEvent(ev) {
     if (model) scene.hover(scene.pick(x, y));
   } else if (ev.type === 'grab' && model) {
     const c = scene.pick(...cursor);
-    if (c) { select(c); setPlaying(false); }
+    // grabbing a room you're already holding opens it
+    if (c && c === selected && canOpen(c)) openRoom(c);
+    else if (c) { select(c); setPlaying(false); }
   } else if (ev.type === 'scrub' && model) {
     setPlaying(false);
     setLiveFollow(false);
@@ -484,7 +561,8 @@ function liveSummary() {
 function liveUpdate() {
   updateTimer = 0;
   const first = !model;
-  model = layout(builder.model());
+  full = builder.model();
+  model = view();
   fns = model.fns;
   scene.setModel(model, { keep: !first });
   el.empty.hidden = model.calls.length > 1;
@@ -492,11 +570,11 @@ function liveUpdate() {
   el.t.max = String(Math.max(0, steps - 1));
   baseSpeed = Math.min(600, Math.max(5, steps / 15));
   el.toError.hidden = model.firstError < 0;
-  const nCalls = model.calls.length - 1;
-  const errs = model.calls.filter((c) => c.error && !c.threw).length;
-  const parts = [`<b>${nCalls}</b> call${nCalls === 1 ? '' : 's'}`, `${steps} steps`];
+  const nCalls = model.total - 1;
+  const errs = full.calls.filter((c) => c.error && !c.threw).length;
+  const parts = [`<b>${nCalls.toLocaleString()}</b> call${nCalls === 1 ? '' : 's'}`, `${steps} steps`];
   if (errs) parts.push(`<span style="color:#ff8aa0">${errs} error${errs > 1 ? 's' : ''}</span>`);
-  if (model.calls.length > MAX_ROOMS) parts.push(`showing the first ${MAX_ROOMS}: press Clear to start fresh`);
+  parts.push(...foldNote());
   for (const n of model.notes.slice(0, 2)) parts.push(`${esc(n.name ?? 'a function')} ${esc(n.text)}`);
   const lastLog = model.events.findLast((e) => e.k === 'log');
   el.outcome.className = errs ? 'outcome bad' : 'outcome ok';
@@ -527,7 +605,9 @@ el.live.addEventListener('click', () => setLiveFollow(el.live.getAttribute('aria
 el.clear.addEventListener('click', () => {
   // keep the function table, forget the calls: what you do next starts a clean slate
   builder = new ModelBuilder(builder.fns);
-  model = null;
+  model = full = null;
+  expanded.clear();
+  viewCache.clear();
   select(null);
   liveFollow = true;
   el.live.setAttribute('aria-pressed', 'true');

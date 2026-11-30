@@ -72,6 +72,9 @@ textarea { flex: 1; resize: none; border: 0; margin: 0; padding: 10px 12px; back
 .inspector .val.ret { color: var(--acc); }
 .inspector .val.bad { color: #ff8aa0; border-color: color-mix(in srgb, var(--err) 50%, var(--line)); }
 .inspector .val.wait { color: var(--dim); }
+.inspector .times { color: var(--arg); font-weight: 600; }
+.inspector .inside-note { margin: 12px 0 0; padding: 8px 10px; border-radius: 8px; border: 1px dashed color-mix(in srgb, var(--arg) 45%, var(--line)); color: var(--arg); font-size: 12px; }
+.inspector .links .btn.run { color: var(--acc-ink); }
 .inspector .logs { margin: 0; padding: 0; list-style: none; font: 12px/1.5 var(--mono); color: var(--dim); }
 .inspector .close { position: absolute; top: 8px; right: 8px; }
 .inspector .links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }

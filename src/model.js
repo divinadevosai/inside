@@ -79,7 +79,7 @@ export class ModelBuilder {
       if (c !== root && c.self > maxSelf) maxSelf = c.self;
     }
     for (const c of calls) c.heat = c === root ? 0 : Math.min(1, Math.log1p(c.self * 5) / Math.log1p(maxSelf * 5));
-    return { root, calls, byC: this.byC, fns: this.fns, events: this.events, firstError: this.firstError, maxDepth: this.maxDepth, notes: this.notes ?? [] };
+    return { root, calls, byC: this.byC, fns: this.fns, events: this.events, firstError: this.firstError, maxDepth: this.maxDepth, notes: this.notes ?? [], maxSelf };
   }
 }
 
@@ -87,40 +87,178 @@ export function buildModel(events, fns) {
   return new ModelBuilder(fns).add(events).model();
 }
 
+// ---------- the view: what's actually drawn ----------
+//
+// A real run can make hundreds of thousands of calls; drawing them all helps nobody. The view decides
+// which rooms to draw:
+//   • Grouping: when a call makes many calls to the same function (a loop, usually), they become one
+//     room, "dailySales ×400", heated by their total time so a costly loop still stands out.
+//   • Level of detail: rooms are opened breadth-first, shallowest first, until a budget is spent. A room
+//     whose insides didn't fit is drawn closed, with a count of the calls inside.
+//   • Opening: anything in `expanded` (a call number, or a group's key) is always opened, whatever the
+//     budget, so you can zoom into any part of the run.
+// Real calls are drawn as themselves (so a live run keeps their state between updates); groups are
+// small objects kept in `cache`, for the same reason.
+
+export const GROUP_MIN = 7; // this many calls to one function from one call become a group
+const MAX_MEMBERS = 400; // an opened group shows at most this many of its calls
+
+/** The key `expanded` uses for a room: a call's number, or a group's key. */
+export const keyOf = (n) => (n.group ? n.key : n.c);
+const groupKey = (parent, fn) => `g${parent.c}:${fn}`;
+
+/**
+ * @returns a view: the model's fields, with `calls` = the rooms to draw (real calls and groups),
+ *   `rep` = call number → the room that stands for it, `total` = calls in the whole run
+ */
+export function buildView(model, { budget = 1200, expanded = new Set(), cache = new Map(), groupMin = GROUP_MIN } = {}) {
+  const { root, calls, fns } = model;
+  // how many calls sit inside each call (calls come after their parent in the list)
+  for (let i = calls.length - 1; i >= 0; i--) {
+    const c = calls[i];
+    let n = 0;
+    for (const ch of c.children) n += 1 + ch.size;
+    c.size = n;
+  }
+  const maxSelf = model.maxSelf ?? 2;
+  const memberOf = new Map(); // call → the group it was folded into, this time round
+
+  const group = (parent, fn, members) => {
+    const key = groupKey(parent, fn);
+    let g = cache.get(key);
+    if (!g) {
+      g = { group: true, key, fn, c: -(cache.size + 2), args: [], params: [], sets: [], logs: [], children: [] };
+      cache.set(key, g);
+    }
+    const f = fns[fn];
+    let from = Infinity, to = -Infinity, ms = 0, self = 0, size = 0, errAt, error, threw = false, errors = 0, slowest = members[0];
+    for (const m of members) {
+      memberOf.set(m, g);
+      if (m.from < from) from = m.from;
+      if (m.to > to) to = m.to;
+      ms += m.ms;
+      self += m.self ?? 0;
+      size += 1 + m.size;
+      if (m.ms > slowest.ms) slowest = m;
+      if (m.error) {
+        errors++;
+        if (m.errAt !== undefined && (errAt === undefined || m.errAt < errAt)) { errAt = m.errAt; error = m.error; }
+        if (m.threw) threw = true;
+      }
+    }
+    Object.assign(g, {
+      members, count: members.length, base: f?.name ?? members[0].name, name: `${f?.name ?? members[0].name} ×${members.length}`,
+      parent, depth: parent.depth + 1, file: f?.file, line: f?.line, from, to, ms, self, size, errAt, error, threw: threw && errAt === undefined, errors, slowest,
+      heat: Math.min(1, Math.log1p(self * 5) / Math.log1p(maxSelf * 5)),
+    });
+    return g;
+  };
+
+  const kidsOf = (node) => {
+    if (node.group) return expanded.has(node.key) ? node.members.slice(0, MAX_MEMBERS) : [];
+    const kids = node.children;
+    if (kids.length < groupMin) return kids;
+    const byFn = new Map();
+    for (const k of kids) {
+      const same = byFn.get(k.fn);
+      if (same) same.push(k);
+      else byFn.set(k.fn, [k]);
+    }
+    const out = [], done = new Set();
+    for (const k of kids) {
+      const same = byFn.get(k.fn);
+      if (same.length < groupMin) out.push(k);
+      else if (!done.has(k.fn)) { done.add(k.fn); out.push(group(node, k.fn, same)); }
+    }
+    return out;
+  };
+
+  // open rooms breadth-first until the budget runs out
+  root.vparent = null;
+  root.vdepth = 0;
+  const shown = [root];
+  for (let qi = 0; qi < shown.length; qi++) {
+    const node = shown[qi];
+    const kids = kidsOf(node);
+    node.hidden = node.group && !expanded.has(node.key) ? node.size : 0;
+    node.more = node.group && expanded.has(node.key) ? Math.max(0, node.count - MAX_MEMBERS) : 0;
+    node.vchildren = [];
+    if (!kids.length) continue;
+    const forced = node === root || expanded.has(keyOf(node));
+    if (!forced && shown.length + kids.length > budget) {
+      node.hidden = node.size;
+      continue;
+    }
+    node.vchildren = kids;
+    for (const k of kids) {
+      k.vparent = node;
+      k.vdepth = node.vdepth + 1;
+      shown.push(k);
+    }
+  }
+
+  // every call → the room that stands for it: itself, its group, or its nearest drawn ancestor
+  const drawn = new Set(shown);
+  const rep = new Map([[0, root]]);
+  for (const c of calls) {
+    if (c === root) continue;
+    if (drawn.has(c)) rep.set(c.c, c);
+    else {
+      const g = memberOf.get(c);
+      rep.set(c.c, g && drawn.has(g) ? g : rep.get(c.parent.c) ?? root);
+    }
+  }
+  return { ...model, calls: shown, rep, total: calls.length };
+}
+
+/** Open everything needed to see this call: its ancestors, and any group it or they were folded into. */
+export function reveal(call, expanded) {
+  for (let n = call; n && n.parent; n = n.parent) {
+    expanded.add(groupKey(n.parent, n.fn));
+    expanded.add(n.parent.c);
+  }
+  return expanded;
+}
+
 /** Where each room goes. Depth runs away from you (−z); siblings spread sideways, each child centred over its own subtree. */
-export function layout(model, { gapX = 7, gapZ = 11, rise = 1.2 } = {}) {
+export function layout(view, { gapX = 7, gapZ = 11, rise = 1.2 } = {}) {
+  // a model that hasn't been through buildView: draw every call
+  if (!view.rep) {
+    for (const c of view.calls) { c.vchildren = c.children; c.vdepth = c.depth; c.vparent = c.parent; }
+  }
   let next = 0;
   const place = (node) => {
-    const kids = node.children;
+    const kids = node.vchildren ?? [];
     if (!kids.length) {
       node.x = next * gapX;
       next++;
-    } else if (kids.length > 12 && kids.every((k) => !k.children.length)) {
-      // lots of calls that made no calls themselves (a loop, usually): a grid, not one endless row
+    } else if (kids.length > 12 && kids.every((k) => !(k.vchildren ?? []).length)) {
+      // lots of rooms that open no further (a loop, usually): a grid, not one endless row
       const cols = Math.ceil(Math.sqrt(kids.length));
       node.x = (next + (cols - 1) / 2) * gapX;
       kids.forEach((k, j) => {
         k.x = (next + (j % cols)) * gapX;
-        k.z = -k.depth * gapZ - Math.floor(j / cols) * gapX;
-        k.y = k.depth * rise;
+        k.z = -k.vdepth * gapZ - Math.floor(j / cols) * gapX;
+        k.y = k.vdepth * rise;
         k.grid = true;
       });
       next += cols;
     } else {
-      node.children.forEach(place);
-      node.x = (node.children[0].x + node.children[node.children.length - 1].x) / 2;
+      kids.forEach(place);
+      node.x = (kids[0].x + kids[kids.length - 1].x) / 2;
     }
     if (!node.grid) {
-      node.z = -node.depth * gapZ;
-      node.y = node.depth * rise;
+      node.z = -node.vdepth * gapZ;
+      node.y = node.vdepth * rise;
     }
   };
-  place(model.root);
+  for (const c of view.calls) c.grid = false;
+  place(view.root);
   let lo = Infinity, hi = -Infinity;
-  for (const c of model.calls) { if (c.x < lo) lo = c.x; if (c.x > hi) hi = c.x; }
+  for (const c of view.calls) { if (c.x < lo) lo = c.x; if (c.x > hi) hi = c.x; }
   const mid = (lo + hi) / 2;
-  for (const c of model.calls) c.x -= mid;
-  return model;
+  for (const c of view.calls) c.x -= mid;
+  return view;
 }
 
 /** The calls on the stack at step t, outermost first. */
