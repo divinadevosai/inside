@@ -4,7 +4,9 @@
 
 ![Inside running a program: rooms appear as calls happen, then "Jump to error" flies to the red room where a TypeError was thrown, with line 19 highlighted](docs/demo.gif)
 
-## Try it
+**Try it in your browser: [insideyourcode.netlify.app](https://insideyourcode.netlify.app)**, no install. Pick an example, or paste your own JavaScript.
+
+## Try it on your own machine
 
 ```sh
 git clone https://github.com/divinadevosai/inside
@@ -52,7 +54,7 @@ Open the link it prints, then use your app. Every request builds its own branch 
 - Every run is saved to `.inside/` as a JSON-lines file you can open again later with `inside view`.
 - The viewer and your source files are served on `localhost` only, and only files the run actually used can be read.
 
-There's also a **browser playground** (`npm run dev`, or the hosted version): paste a self-contained JavaScript program and walk through it, no install needed. **Share** puts the program in the link.
+There's also a **browser playground** ([insideyourcode.netlify.app](https://insideyourcode.netlify.app), or `npm run dev`): paste a self-contained JavaScript program and walk through it, no install needed. **Share** puts the program in the link.
 
 ### Other languages
 
