@@ -8,6 +8,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { makeTracer } from '../src/runtime.js';
 import { jsOnly, shouldTrace, transform } from './transform.js';
+import { findFile, resolveAlias } from './tsconfig.js';
 
 const out = process.env.INSIDE_TRACE_FILE;
 const root = resolve(process.env.INSIDE_ROOT || process.cwd());
@@ -29,15 +30,24 @@ Module.prototype._compile = function (content, filename) {
 };
 // TypeScript loaded with require(): strip the types, then compile it like JavaScript (the hook above
 // instruments it). Also let require('./db') and require('./db.js') find db.ts, as TypeScript projects expect.
-const readTs = (module, filename) => module._compile(shouldTrace(filename, root, self) ? readFileSync(filename, 'utf8') : jsOnly(readFileSync(filename, 'utf8'), filename, warn), filename);
-for (const ext of ['.ts', '.cts', '.mts']) Module._extensions[ext] = readTs;
+const readTs = (module, filename) => module._compile(shouldTrace(filename, root, self) ? readFileSync(filename, 'utf8') : jsOnly(readFileSync(filename, 'utf8'), filename, 'commonjs', warn), filename);
+for (const ext of ['.ts', '.cts', '.mts', '.tsx', '.jsx']) Module._extensions[ext] = readTs;
 const resolveFilename = Module._resolveFilename;
 Module._resolveFilename = function (request, parent, ...rest) {
+  const from = parent?.filename;
+  const relative = /^\.{0,2}\//.test(request);
+  // tsconfig path aliases come first, as in TypeScript
+  if (from && !relative && !request.startsWith('node:')) {
+    const hit = resolveAlias(request, from);
+    if (hit) return hit;
+  }
   try {
     return resolveFilename.call(this, request, parent, ...rest);
   } catch (err) {
-    if (err?.code !== 'MODULE_NOT_FOUND' || !/^\.{1,2}\//.test(request) || !/\.js$/.test(request)) throw err;
-    return resolveFilename.call(this, request.replace(/\.js$/, '.ts'), parent, ...rest);
+    if (err?.code !== 'MODULE_NOT_FOUND' || !from) throw err;
+    const hit = relative ? findFile(resolve(dirname(from), request)) : resolveAlias(request, from, { useBaseUrl: true });
+    if (hit) return hit;
+    throw err;
   }
 };
 
