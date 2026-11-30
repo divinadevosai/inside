@@ -5,16 +5,44 @@
 // (enum, namespace, parameter properties) need real code generated, so for those files 'transform' mode
 // is used instead, and its source map gives a table from each new line back to the original line.
 import Module from 'node:module';
+import { jsxOptions } from './tsconfig.js';
 
 // looked up, not imported by name, so older Node versions can still load this file (for JavaScript projects)
 const stripTypeScriptTypes = Module.stripTypeScriptTypes;
 
 export const TS = /\.(m|c)?ts$/;
+export const JSX = /\.(j|t)sx$/;
+/** Files that need turning into plain JavaScript before they can be instrumented. */
+export const NEEDS_JS = /\.((m|c)?ts|jsx|tsx)$/;
 
 /**
  * @returns {{ code: string, lineMap: number[] | null }} lineMap is null when lines didn't move
  * @throws Error with a readable message when TypeScript can't be handled
  */
+/**
+ * .ts files go through Node's own type stripper; .tsx and .jsx (JSX isn't something Node can strip)
+ * go through esbuild, with the project's tsconfig JSX settings and a source-map line table.
+ * @param {'module' | 'commonjs'} format what the file is, so esbuild's JSX imports come out in the right form
+ */
+export function toJavaScript(src, file, format, opts) {
+  return JSX.test(file) ? compileJsx(src, file, format) : stripTypes(src, file, opts);
+}
+
+let esbuild;
+function compileJsx(src, file, format) {
+  // esbuild is CommonJS, so it can be required synchronously from both the main thread and the loader thread
+  esbuild ??= Module.createRequire(import.meta.url)('esbuild');
+  const out = esbuild.transformSync(src, {
+    loader: file.endsWith('.tsx') ? 'tsx' : 'jsx',
+    format: format === 'module' ? 'esm' : 'cjs',
+    sourcemap: 'external',
+    sourcefile: file,
+    target: 'node20',
+    ...jsxOptions(file),
+  });
+  return { code: out.code, lineMap: lineTable(JSON.parse(out.map).mappings) };
+}
+
 export function stripTypes(src, file, { transform = false } = {}) {
   if (typeof stripTypeScriptTypes !== 'function') {
     throw new Error('TypeScript needs Node 22.13 or newer (it has a built-in type stripper). Run the compiled JavaScript instead, or update Node.');

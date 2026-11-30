@@ -17,7 +17,7 @@ npm run example      # a small shop server, watched live
 
 Open the link it prints, then open http://localhost:3000/ in another tab and click around. One page is slow, one has a bug: find them from the inside.
 
-Needs **Node 20.6 or newer** (22.13+ for TypeScript) and a browser with WebGL (any recent Chrome, Edge, Firefox or Safari).
+Needs **Node 20.6 or newer** (22.13+ for TypeScript; Python 3.10+ for Python programs) and a browser with WebGL (any recent Chrome, Edge, Firefox or Safari).
 
 ## What you're looking at
 
@@ -47,6 +47,7 @@ inside view .inside/run-….jsonl   # open a run you saved earlier
 Open the link it prints, then use your app. Every request builds its own branch of rooms as it happens. **● Live** keeps you at the newest moment (scrub back and it stops following), and **Clear** forgets what's happened so far, so you can press one button in your app and see only that.
 
 - Your project's own files are instrumented as Node loads them (CommonJS and ES modules); `node_modules` is left alone.
+- **React and path aliases:** `.tsx` and `.jsx` files are compiled with esbuild using your `tsconfig.json` JSX settings (React 17+'s automatic runtime by default, or classic `"jsx": "react"` with your own factory), and `"paths"` aliases like `@/components/Card` resolve as TypeScript would. Lines stay exact through esbuild's source map.
 - **TypeScript works directly:** `inside server.ts`. Types are stripped with Node's built-in stripper, which keeps every line where it was, so errors point at the right line of your `.ts` file and the viewer shows your real source. `import './db.js'` finds `db.ts`, as TypeScript projects expect. Needs Node 22.13 or newer.
 - Async code is followed properly with `AsyncLocalStorage`: two requests running at the same time each keep their own calls.
 - Hot loops can't bury the run or take your app down: each call keeps its first 50 variable changes (then a count), each function its first 5,000 calls. Recording errors never reach your program.
@@ -56,9 +57,23 @@ Open the link it prints, then use your app. Every request builds its own branch 
 
 There's also a **browser playground** ([insideyourcode.netlify.app](https://insideyourcode.netlify.app), or `npm run dev`): paste a self-contained JavaScript program and walk through it, no install needed. **Share** puts the program in the link.
 
+## Watch a Python program
+
+```sh
+inside app.py [args]           # or: inside python3 app.py, inside python -m mypackage
+```
+
+The same 3D view, timeline, grouping and Jump to error, for Python 3.10 and newer (tested on 3.10 to 3.13). A small tracer (`python/inside_trace.py`, standard library only) runs your program with `sys.settrace` and sends the same events the JavaScript side does.
+
+- Only your project's files are traced (not the standard library, `site-packages` or virtualenvs).
+- Calls, arguments (including `self`), return values, exceptions at the exact line they were raised, variables as they're rebound, and `print()` output in the room it came from.
+- Generators and `async` functions count as one call each, however often they pause. Tasks run by the event loop are filed under the function that started the loop.
+- The same limits as Node: 50 variable changes per call, 5,000 calls per function. A crash still exits with Python's usual traceback (minus Inside's own frames).
+- Set `INSIDE_PYTHON` to use a particular interpreter, e.g. a virtualenv's `python`.
+
 ### Other languages
 
-The viewer doesn't know it's looking at JavaScript. It reads a simple stream of events (`call`, `ret`, `err`, `leave`, `set`, `log`, `fn`, described at the top of `src/runtime.js`). Anything that writes those, such as a Python tracer using `sys.settrace` or an OpenTelemetry bridge, can be walked through the same way.
+The viewer doesn't know what language it's looking at. It reads a simple stream of events (`call`, `ret`, `err`, `leave`, `set`, `log`, `fn`, described at the top of `src/runtime.js`). The Python tracer is about 350 lines; anything else that writes those events (Go, Ruby, an OpenTelemetry bridge) can be walked through the same way.
 
 ## Develop
 
@@ -82,7 +97,8 @@ The first build downloads MediaPipe's hand model (about 8 MB) into `.cache/`.
 ## Limits of this first version
 
 - In the browser playground: plain JavaScript that runs on its own (no `import`, no DOM, no network). For real projects use the `inside` command.
-- TypeScript: `.tsx`/JSX and `tsconfig` path aliases (`@/utils`) aren't supported yet. Enums and namespaces work, using Node's transform mode with lines mapped back from its source map.
+- TypeScript: `tsconfig` `extends` from a package (`"extends": "@tsconfig/node20"`) isn't followed yet; relative `extends` is. Front-end code that runs in the browser (React apps in Vite and so on) needs a build plugin that doesn't exist yet: Node-side React (server rendering, scripts) works.
+- Python: threads are traced, but calls in different threads aren't told apart in the layout.
 - Generator functions run but aren't drawn as rooms.
 - A function's calls after its first 5,000 aren't recorded (they still run), and an opened group draws its first 400 calls.
 - Calls that overlap in time (async) are laid out as a tree by who called whom, not by when they ran.

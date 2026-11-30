@@ -3,6 +3,7 @@
 //
 //   inside server.js [args…]          run it, and open the live view
 //   inside node --flag server.js …    the same, passing flags to node
+//   inside app.py [args…]             a Python program (or: inside python3 app.py, inside python -m pkg)
 //   inside view run.jsonl             open a run you saved earlier
 //
 // Options (before the program): --port <n> (default 7357), --no-open, --no-vars (don't record variables)
@@ -30,6 +31,7 @@ function usage(code) {
 
   inside server.js [args…]         run a Node program and watch it live
   inside node --flag app.js …      the same, passing flags to node
+  inside app.py [args…]            a Python program (also: inside python -m pkg)
   inside view run.jsonl            open a run you saved earlier
 
 Options: --port <n>  --no-open  --no-vars`);
@@ -129,11 +131,19 @@ server.listen(opts.port, '127.0.0.1', () => {
 });
 
 function start() {
+  // Python: `inside app.py`, `inside python3 app.py`, `inside python -m package`
+  const py = /^python(\d(\.\d+)?)?(\.exe)?$/.test(args[0]) || /\.py$/.test(args[0]);
   // `inside node --flag app.js` passes the flags through; `inside app.js` is the same as `inside node app.js`
-  const rest = args[0] === 'node' ? args.slice(1) : args;
-  const child = spawn(process.execPath, ['--import', pathToFileURL(join(here, 'node/register.mjs')).href, ...rest], {
+  const rest = args[0] === 'node' || /^python/.test(args[0]) ? args.slice(1) : args;
+  const pythonExe = /^python/.test(args[0]) ? args[0] : process.env.INSIDE_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+  const [exe, argv] = py ? [pythonExe, [join(here, 'python/inside_trace.py'), ...rest]] : [process.execPath, ['--import', pathToFileURL(join(here, 'node/register.mjs')).href, ...rest]];
+  const child = spawn(exe, argv, {
     stdio: 'inherit',
     env: { ...process.env, INSIDE_TRACE_FILE: traceFile, INSIDE_ROOT: root, ...(opts.vars ? {} : { INSIDE_VARS: '0' }) },
+  });
+  child.on('error', (e) => {
+    console.error(e.code === 'ENOENT' ? `inside: couldn't find ${exe}. ${py ? 'Install Python 3, or set INSIDE_PYTHON to its path.' : ''}` : `inside: ${e.message}`);
+    setStatus({ state: 'exited', code: 1 });
   });
   setStatus({ state: 'running', pid: child.pid });
   child.on('exit', (code, signal) => {

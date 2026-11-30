@@ -54,3 +54,24 @@ test('plain JavaScript projects still work the same', () => {
   assert.equal(stdout, '');
   assert.equal(model.calls.length, 1); // importing defines functions but calls none
 });
+
+test('React-style .tsx with tsconfig JSX settings and @/ path aliases, lines exact', { skip: !canStrip && 'needs Node 22.13+' }, () => {
+  const { stdout, model } = traceProject(join(here, 'fixtures', 'tsx-app'), 'main.tsx');
+  assert.match(stdout, /<div><b>Tea<\/b>£2\.50<\/div><div><b>Water<\/b>free<\/div>/);
+  assert.match(stdout, /broke: .*name/);
+  const cards = model.calls.filter((c) => c.name === 'Card');
+  assert.equal(cards.length, 2);
+  assert.equal(model.fns[cards[0].fn].file, 'src/components/Card.tsx');
+  assert.equal(model.fns[cards[0].fn].line, 8);
+  assert.deepEqual(cards[0].sets.map((s) => [s.name, s.line]), [['label', 9]]);
+  assert.ok(cards[0].children.some((c) => c.name === 'h'), 'JSX turned into calls to h()');
+  const broken = model.calls.find((c) => c.name === 'Broken');
+  assert.equal(model.fns[broken.fn].line, 18);
+  assert.equal(broken.errLine, 19);
+});
+
+test('CommonJS require() follows tsconfig path aliases', { skip: !canStrip && 'needs Node 22.13+' }, () => {
+  const { stdout, model } = traceProject(join(here, 'fixtures', 'ts-cjs'), 'alias.ts');
+  assert.match(stdout, /alias 10/);
+  assert.equal(model.fns[model.calls.find((c) => c.name === 'double').fn].file, 'math.ts');
+});

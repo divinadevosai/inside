@@ -13,10 +13,6 @@
   },
   "devDependencies": {
     "@mediapipe/tasks-vision": "^1.0.1",
-    "acorn": "^8.19.0",
-    "acorn-walk": "^8.3.5",
-    "esbuild": "^0.28.2",
-    "magic-string": "^1.4.5",
     "three": "^0.186.1"
   },
   "bin": {
@@ -25,11 +21,18 @@
   "files": [
     "bin",
     "node",
+    "python",
     "src",
     "dist",
     "README.md"
   ],
   "engines": {
     "node": ">=20.6"
+  },
+  "dependencies": {
+    "acorn": "^8.19.0",
+    "acorn-walk": "^8.3.5",
+    "esbuild": "^0.28.2",
+    "magic-string": "^1.4.5"
   }
 }

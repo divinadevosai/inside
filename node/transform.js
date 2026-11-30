@@ -2,7 +2,7 @@
 // loader (its own thread), which share one counter so every function in the project gets a unique id.
 import { relative, sep } from 'node:path';
 import { instrument } from '../src/instrument.js';
-import { stripTypes, TS } from './typescript.js';
+import { NEEDS_JS, stripTypes, toJavaScript } from './typescript.js';
 
 const MARK = '/*__inside__*/';
 const MAX_BYTES = 1_500_000; // bundled or generated files: skip them
@@ -12,7 +12,7 @@ export function shouldTrace(file, root, self) {
   if (!file.startsWith(root + sep) && file !== root) return false;
   if (file.includes(`${sep}node_modules${sep}`)) return false;
   if (self && ['src', 'node', 'bin', 'node_modules'].some((d) => file.startsWith(self + sep + d + sep))) return false;
-  return /\.(c|m)?(js|ts)$/.test(file) && !/\.d\.(c|m)?ts$/.test(file);
+  return /\.((c|m)?(js|ts)|jsx|tsx)$/.test(file) && !/\.d\.(c|m)?ts$/.test(file);
 }
 
 /**
@@ -22,12 +22,13 @@ export function shouldTrace(file, root, self) {
 export function transform(src, file, root, { sourceType, cjs }, counter, warn = () => {}) {
   if (src.includes(MARK)) return src;
   const name = relative(root, file) || file;
-  const ts = TS.test(file);
-  if (src.length > MAX_BYTES) return ts ? jsOnly(src, file, warn) : src;
+  const ts = NEEDS_JS.test(file);
+  const format = cjs ? 'commonjs' : 'module';
+  if (src.length > MAX_BYTES) return ts ? jsOnly(src, file, format, warn) : src;
   try {
     // TypeScript: strip the types first (keeping lines where they were), then instrument the JavaScript
     let js = src, lineMap = null;
-    if (ts) ({ code: js, lineMap } = stripTypes(src, file));
+    if (ts) ({ code: js, lineMap } = toJavaScript(src, file, format));
     const run = (fnBase) => instrument(js, { mode: 'wrap', sourceType, cjs, file: name, fnBase, lineMap });
     let out;
     try {
@@ -49,14 +50,14 @@ export function transform(src, file, root, { sourceType, cjs }, counter, warn = 
     return head + out.code;
   } catch (e) {
     warn(`inside: couldn't instrument ${name}: ${e.message}${e.line ? ` (line ${e.line})` : ''}`);
-    return ts ? jsOnly(src, file, warn) : src;
+    return ts ? jsOnly(src, file, format, warn) : src;
   }
 }
 
 /** TypeScript that isn't traced (too big, or it wouldn't instrument): just strip the types so it still runs. */
-export function jsOnly(src, file, warn = () => {}) {
+export function jsOnly(src, file, format = 'module', warn = () => {}) {
   try {
-    return stripTypes(src, file).code;
+    return toJavaScript(src, file, format).code;
   } catch (e) {
     warn(`inside: couldn't read TypeScript in ${file}: ${e.message}`);
     return src;
