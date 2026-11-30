@@ -4,7 +4,9 @@
 
 ![Inside running a program: rooms appear as calls happen, then "Jump to error" flies to the red room where a TypeError was thrown, with line 19 highlighted](docs/demo.gif)
 
-## Try it
+**Try it in your browser: [insideyourcode.netlify.app](https://insideyourcode.netlify.app)**, no install. Pick an example, or paste your own JavaScript.
+
+## Try it on your own machine
 
 ```sh
 git clone https://github.com/divinadevosai/inside
@@ -22,6 +24,7 @@ Needs **Node 20.6 or newer** (22.13+ for TypeScript) and a browser with WebGL (a
 - **Rooms are calls.** Deeper calls sit further away. Grab a room (click, or pinch) to see its arguments, its return value or error, and its variables at that exact moment.
 - **Values move.** Blue particles carry arguments in, green ones carry return values back, red ones burst out of the call that threw.
 - **Heat is time.** A call's own time (not counting the calls it made) sets its colour and height, so the slow part of a request stands out.
+- **Big runs fold up.** Many calls to the same function from one place become a single wide room (`dailySales ×400`), heated by their total time so a costly loop still stands out. Huge runs are drawn top-down until a budget of rooms is spent; deeper parts close up with a count (`+412`). Double-click a room (or grab it twice) to open it. **Jump to error** and the breadcrumbs open whatever's in the way.
 - **Time is yours.** Play, pause, step, scrub, jump to the first error, or jump to when any call started or finished. The line that ran lights up in the code.
 - **Hands, if you like.** Point to aim, pinch to grab a room, move an open hand left or right to scrub through time, make a fist to play or pause. Tracking runs on your computer with MediaPipe; the picture never leaves it.
 
@@ -51,7 +54,7 @@ Open the link it prints, then use your app. Every request builds its own branch 
 - Every run is saved to `.inside/` as a JSON-lines file you can open again later with `inside view`.
 - The viewer and your source files are served on `localhost` only, and only files the run actually used can be read.
 
-There's also a **browser playground** (`npm run dev`, or the hosted version): paste a self-contained JavaScript program and walk through it, no install needed. **Share** puts the program in the link.
+There's also a **browser playground** ([insideyourcode.netlify.app](https://insideyourcode.netlify.app), or `npm run dev`): paste a self-contained JavaScript program and walk through it, no install needed. **Share** puts the program in the link.
 
 ### Other languages
 
@@ -72,17 +75,17 @@ The first build downloads MediaPipe's hand model (about 8 MB) into `.cache/`.
 
 1. **`src/instrument.js`** parses the program with acorn and rewrites it with magic-string, so every function reports when it's entered and left, what it returns or throws, and every variable it changes (with the line). The program still behaves exactly as before; the tests check that.
 2. **`src/run.js`** (browser) or **`node/register.mjs`** + **`bin/inside.mjs`** (Node, live) runs the rewritten program in a Web Worker with the tracer from **`src/runtime.js`**, and kills it after 4 seconds or 40,000 steps, so an endless loop can't hang the page.
-3. **`src/model.js`** turns the flat list of events into a tree of calls, works out each call's own time (for the heat), and lays the tree out in 3D.
+3. **`src/model.js`** turns the flat list of events into a tree of calls and works out each call's own time (for the heat). `buildView` then decides what's drawn (grouping repeated calls, opening rooms breadth-first within a budget, always opening what you asked for), and `layout` places it in 3D.
 4. **`src/scene.js`** draws it with three.js: instanced glass rooms, neon edges, corridors that draw themselves in, particles and bloom.
 5. **`src/gestures.js`** and **`src/hand.js`** turn webcam hand landmarks into grab, scrub and play/pause. The smoothing and hand-shape reading come from [Glide](https://github.com/divinadevosai/glide).
 
 ## Limits of this first version
 
 - In the browser playground: plain JavaScript that runs on its own (no `import`, no DOM, no network). For real projects use the `inside` command.
-- The live view draws the first 1,500 calls since the last Clear.
 - TypeScript: `.tsx`/JSX and `tsconfig` path aliases (`@/utils`) aren't supported yet. Enums and namespaces work, using Node's transform mode with lines mapped back from its source map.
 - Generator functions run but aren't drawn as rooms.
-- Big runs show the first 1,500 calls.
+- A function's calls after its first 5,000 aren't recorded (they still run), and an opened group draws its first 400 calls.
+- Calls that overlap in time (async) are laid out as a tree by who called whom, not by when they ran.
 
 ## Licence
 

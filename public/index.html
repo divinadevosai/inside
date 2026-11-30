@@ -37,7 +37,7 @@
       <canvas id="view"></canvas>
       <nav class="crumbs" id="crumbs" aria-label="Call stack at this moment"></nav>
       <aside class="inspector" id="inspector" hidden aria-live="polite"></aside>
-      <div class="legend" aria-hidden="true"><span class="sw cool"></span>fast<span class="sw hot"></span>slow<span class="sw err"></span>error<span class="dim">· click a room to grab it · drag to look around</span></div>
+      <div class="legend" aria-hidden="true"><span class="sw cool"></span>fast<span class="sw hot"></span>slow<span class="sw err"></span>error<span class="dim">· click a room to grab it · double-click to open · drag to look around</span></div>
       <div class="cursor" id="cursor" hidden></div>
       <div class="cam" id="cam" hidden><video id="video" playsinline muted></video><span id="handState">Show your hand</span></div>
       <div class="empty" id="empty"><p>Pick an example, or paste your own JavaScript, then press <b>Run</b>.</p></div>
@@ -72,6 +72,7 @@
       <li><b>Every function call is a room.</b> Corridors lead from each call to the calls it makes, going deeper the further you go.</li>
       <li><b>Values fly down the corridors:</b> blue going in (arguments), green coming back (return values), red when something breaks.</li>
       <li><b>Heat shows time:</b> slow calls glow orange and red, and are taller.</li>
+      <li><b>Big runs fold up.</b> Many calls to the same function become one wide room (<i>dailySales ×400</i>), and deep parts close with a count (<i>+412</i>). Double-click a room, or grab it twice, to open it.</li>
       <li><b>Time is yours.</b> Play, pause, rewind, or drag the timeline to any moment.</li>
     </ul>
     <h3>With your hand</h3>

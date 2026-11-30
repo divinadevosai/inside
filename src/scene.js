@@ -8,7 +8,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { show } from './model.js';
 
-export const MAX_ROOMS = 1500;
+export const MAX_ROOMS = 3000; // a safety net: the view (model.js buildView) keeps to its own budget
 const MAX_LABELS = 260;
 const MAX_PARTICLES = 240;
 const COOL = new THREE.Color('#3cffb4');
@@ -149,15 +149,17 @@ export class Scene {
     this.model = model;
     this.byC = null;
     const calls = (this.calls = model.calls.slice(0, MAX_ROOMS));
+    this.drawn = new Set(calls);
     this.truncated = model.calls.length > calls.length;
     const n = calls.length;
     calls.forEach((c, i) => {
       c.i = i;
-      c.w = c === model.root ? 7 : 3.2;
-      c.h = c === model.root ? 0.5 : 1.1 + c.heat * 3.4;
+      // a group (many calls folded into one) is a wider room, so it reads as "lots of these"
+      c.w = c === model.root ? 7 : c.group ? 4.6 : 3.2;
+      c.h = c === model.root ? 0.5 : (c.group ? 1.6 : 1.1) + c.heat * 3.4;
       c.base = heatColor(c.heat);
       if (!keep || c.scale === undefined) c.scale = c === model.root ? 1 : 0;
-      c.key = null;
+      c.rkey = null;
     });
 
     // glass boxes, one instance per call
@@ -181,8 +183,8 @@ export class Scene {
     const v = new THREE.Vector3();
     let k = 0;
     for (const c of calls) {
-      if (!c.parent || c.parent.i === undefined) continue;
-      const p = c.parent;
+      const p = c.vparent ?? c.parent;
+      if (!p || !this.drawn.has(p)) continue;
       const a = new THREE.Vector3(p.x, p.y + p.h * 0.5, p.z - p.w / 2);
       const b = new THREE.Vector3(c.x, c.y + 0.4, c.z + c.w / 2);
       const curve = new THREE.CubicBezierCurve3(a, new THREE.Vector3(a.x, a.y, (a.z + b.z) / 2), new THREE.Vector3(b.x, b.y, (a.z + b.z) / 2), b);
@@ -201,11 +203,14 @@ export class Scene {
     this.world.add(this.corridors);
 
     // name tags: the shallowest calls first, since those are the ones you navigate by
-    const labelled = [...calls].sort((a, b) => a.depth - b.depth || a.i - b.i).slice(0, MAX_LABELS);
+    const labelled = [...calls].sort((a, b) => (a.vdepth ?? a.depth) - (b.vdepth ?? b.depth) || a.i - b.i).slice(0, MAX_LABELS);
     this.labels = [];
     for (const c of labelled) {
-      const args = c === model.root ? '' : `(${c.args.map((a) => show(a, 14)).join(', ')})`;
-      const s = textSprite(c === model.root ? '▶ program' : `${c.name}${args}`.slice(0, 40), { size: c === model.root ? 40 : 30 });
+      const args = c === model.root || c.group ? '' : `(${c.args.map((a) => show(a, 14)).join(', ')})`;
+      // closed rooms say how much is inside; double-click (or grab twice) opens them
+      const inside = c.hidden && !c.group ? `  +${c.hidden.toLocaleString()}` : c.group && c.hidden ? '  ▸' : '';
+      const text = c === model.root ? '▶ program' : `${c.name}${args}`.slice(0, 40) + inside;
+      const s = textSprite(text, { size: c === model.root ? 40 : 30, border: inside ? 'rgba(127,216,255,0.55)' : null });
       s.position.set(c.x, c.y + c.h + 1.1, c.z);
       s.userData.call = c;
       s.visible = c === model.root;
@@ -216,8 +221,8 @@ export class Scene {
     this.tag = null;
     this.dirty = true;
     if (keep) {
-      this.selected = sel && sel.i !== undefined ? sel : null;
-      this.hovered = hov && hov.i !== undefined ? hov : null;
+      this.selected = sel && this.drawn.has(sel) ? sel : null;
+      this.hovered = hov && this.drawn.has(hov) ? hov : null;
       if (this.selected) this.updateTag();
       this.setTime(this.t, { quiet: true });
       this.overviewFor();
@@ -269,6 +274,11 @@ export class Scene {
   }
 
   callByC(c) {
+    // with a view, a call that isn't drawn is stood for by its group or nearest drawn ancestor
+    if (this.model.rep) {
+      const r = this.model.rep.get(c);
+      return r && this.drawn.has(r) ? r : undefined;
+    }
     if (!this.byC) this.byC = new Map();
     if (this.byC.model !== this.model) { this.byC = new Map(this.calls.map((x) => [x.c, x])); this.byC.model = this.model; }
     return this.byC.get(c);
@@ -318,8 +328,8 @@ export class Scene {
       const key = `${st}|${c.scale}|${sel}|${hov}`;
       const pulses = st === 'error' || sel;
       if (pulses) pulsing = true;
-      if (key === c.key && !pulses) continue;
-      c.key = key;
+      if (key === c.rkey && !pulses) continue;
+      c.rkey = key;
       const lift = sel ? 1.2 : 0;
       const sc = c.scale * (sel ? 1.12 : 1);
       p.set(c.x, c.y + lift, c.z);
@@ -436,8 +446,9 @@ export class Scene {
     if (!c || c === this.model.root) return;
     if (this.tag) { this.scene.remove(this.tag); this.tag.userData.dispose(); this.tag = null; }
     const st = this.state(c);
-    const text = st === 'error' ? `✗ ${show(c.error, 34)}` : c.hasRet && c.retAt <= this.t ? `→ ${show(c.ret, 34)}` : st === 'active' ? '… running' : '→ undefined';
-    this.tag = textSprite(text, { color: st === 'error' ? '#ff8aa0' : '#3cffb4', size: 38, border: st === 'error' ? '#ff2e5b' : '#3cffb4' });
+    const text = c.group ? `×${c.count.toLocaleString()} · ${c.ms < 1 ? c.ms.toFixed(2) : c.ms.toFixed(1)} ms${c.errors ? ` · ${c.errors} threw` : ''}` : st === 'error' ? `✗ ${show(c.error, 34)}` : c.hasRet && c.retAt <= this.t ? `→ ${show(c.ret, 34)}` : st === 'active' ? '… running' : '→ undefined';
+    const bad = st === 'error' || c.errors;
+    this.tag = textSprite(text, { color: bad ? '#ff8aa0' : c.group ? '#7fd8ff' : '#3cffb4', size: 38, border: bad ? '#ff2e5b' : c.group ? '#7fd8ff' : '#3cffb4' });
     this.scene.add(this.tag);
   }
 
